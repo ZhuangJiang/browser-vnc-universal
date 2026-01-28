@@ -1,0 +1,126 @@
+version: '3.8'
+
+services:
+  browser-vnc-1:
+    image: browser-vnc-universal:v14
+    container_name: browser-vnc-1
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      - VNC_PASSWORD=vncpass123
+      - WS_PORT=6091
+      - NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute,display
+      - NVIDIA_VISIBLE_DEVICES=all
+      - BROWSER_URL=http://192.168.2.106:8090
+    ports:
+      - "5901:5901"
+      - "6091:6091"
+      - "8761:8761"
+    devices:
+      - /dev/dri:/dev/dri
+    restart: unless-stopped
+    privileged: true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  browser-vnc-2:
+    image: browser-vnc-universal:v14
+    container_name: browser-vnc-2
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      - VNC_PASSWORD=vncpass123
+      - WS_PORT=6092
+      - NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute,display
+      - NVIDIA_VISIBLE_DEVICES=all
+      - BROWSER_URL=http://192.168.2.106:8090
+    ports:
+      - "5902:5901"
+      - "6092:6092"
+      - "8762:8761"
+    devices:
+      - /dev/dri:/dev/dri
+    restart: unless-stopped
+    privileged: true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  browser-vnc-3:
+    image: browser-vnc-universal:v14
+    container_name: browser-vnc-3
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      - VNC_PASSWORD=vncpass123
+      - WS_PORT=6093
+      - NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute,display
+      - NVIDIA_VISIBLE_DEVICES=all
+      - BROWSER_URL=http://192.168.2.106:8090
+    ports:
+      - "5903:5901"
+      - "6093:6093"
+      - "8763:8761"
+    devices:
+      - /dev/dri:/dev/dri
+    restart: unless-stopped
+    privileged: true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  browser-vnc-4:
+    image: browser-vnc-universal:v14
+    container_name: browser-vnc-4
+    runtime: nvidia
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    environment:
+      - VNC_PASSWORD=vncpass123
+      - WS_PORT=6094
+      - NVIDIA_DRIVER_CAPABILITIES=graphics,utility,compute,display
+      - NVIDIA_VISIBLE_DEVICES=all
+      - BROWSER_URL=http://192.168.2.106:8090
+    ports:
+      - "5904:5901"
+      - "6094:6094"
+      - "8764:8761"
+    devices:
+      - /dev/dri:/dev/dri
+    restart: unless-stopped
+    privileged: true
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

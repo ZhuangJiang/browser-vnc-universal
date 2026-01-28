@@ -1,0 +1,1151 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>GPU 综合性能测试</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+            background: #1a1a1a;
+            color: #fff;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: #2a2a2a;
+            padding: 20px;
+            border-radius: 8px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 15px;
+            background: #333;
+            border-radius: 5px;
+        }
+        .metrics {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin: 20px 0;
+        }
+        .metric-box {
+            background: #444;
+            padding: 15px;
+            border-radius: 5px;
+            text-align: center;
+        }
+        .metric-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #4CAF50;
+        }
+        .metric-label {
+            font-size: 14px;
+            color: #aaa;
+            margin-top: 5px;
+        }
+        canvas {
+            border: 1px solid #555;
+            display: block;
+            margin: 20px auto;
+            background: #000;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            margin: 5px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        .status {
+            font-size: 18px;
+            margin: 10px 0;
+            color: #4CAF50;
+        }
+        .report {
+            background: #333;
+            padding: 20px;
+            border-radius: 5px;
+            margin-top: 20px;
+            font-family: monospace;
+            white-space: pre-wrap;
+        }
+        .progress {
+            width: 100%;
+            height: 20px;
+            background: #333;
+            border-radius: 10px;
+            overflow: hidden;
+            margin: 10px 0;
+        }
+        .progress-bar {
+            height: 100%;
+            background: linear-gradient(90deg, #4CAF50, #8BC34A);
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 GPU 综合性能测试</h1>
+        
+        <div class="test-section">
+            <h2>实时性能指标</h2>
+            <div class="metrics">
+                <div class="metric-box">
+                    <div class="metric-value" id="fps">0</div>
+                    <div class="metric-label">FPS</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-value" id="drawCalls">0</div>
+                    <div class="metric-label">Draw Calls/s</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-value" id="triangles">0</div>
+                    <div class="metric-label">Triangles/s (千)</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-value" id="vertices">0</div>
+                    <div class="metric-label">Vertices/s (千)</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-value" id="pixels">0</div>
+                    <div class="metric-label">Pixels/s (M)</div>
+                </div>
+                <div class="metric-box">
+                    <div class="metric-value" id="gpuTime">0</div>
+                    <div class="metric-label">Frame Time (ms)</div>
+                </div>
+            </div>
+            <div class="progress">
+                <div class="progress-bar" id="progressBar"></div>
+            </div>
+            <div class="status" id="status">准备就绪</div>
+        </div>
+
+        <div class="test-section">
+            <h2>测试控制</h2>
+            <button onclick="safeExecute('startBasicTest')">基础测试</button>
+            <button onclick="safeExecute('startMediumTest')">中等负载</button>
+            <button onclick="safeExecute('startHeavyTest')">高负载测试</button>
+            <button onclick="safeExecute('startStressTest')">压力测试</button>
+            <button onclick="safeExecute('stopTest')">停止测试</button>
+            <button onclick="safeExecute('generateReport')">生成报告</button>
+        </div>
+
+        <canvas id="testCanvas" width="800" height="600"></canvas>
+
+        <div class="report" id="report" style="display: none;">
+            <h3>GPU 性能测试报告</h3>
+            <div id="reportContent"></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('testCanvas');
+        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+        const status = document.getElementById('status');
+        const report = document.getElementById('report');
+        const reportContent = document.getElementById('reportContent');
+        
+        let animationId = null;
+        let testResults = {};
+        let currentTest = 'idle';
+        let isSoftwareRenderer = false;
+        let webglSupported = true;
+        
+        // 检测WebGL支持
+        function checkWebGLSupport() {
+            if (!gl) {
+                status.innerHTML = '❌ WebGL 不支持';
+                status.style.color = '#f44336';
+                webglSupported = false;
+                
+                // 添加Canvas 2D兜底方案
+                initCanvas2DFallback();
+                return false;
+            }
+            return true;
+        }
+        
+        // 检测是否为软件渲染器
+        function detectSoftwareRenderer() {
+            const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+            if (debugInfo) {
+                const renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+                const vendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+                
+                // 检测常见软件渲染器
+                if (renderer.includes('SwiftShader') || 
+                    renderer.includes('Software') || 
+                    renderer.includes('Microsoft Basic Render') ||
+                    vendor.includes('Google Inc.') && renderer.includes('ANGLE')) {
+                    isSoftwareRenderer = true;
+                    status.innerHTML = '⚠️ 检测到软件渲染器';
+                    status.style.color = '#FF9800';
+                    
+                    // 软件渲染器优化设置
+                    canvas.width = 400;  // 降低分辨率
+                    canvas.height = 300;
+                    gl.viewport(0, 0, canvas.width, canvas.height);
+                } else {
+                    status.innerHTML = '✅ 硬件加速已启用';
+                    status.style.color = '#4CAF50';
+                }
+            } else {
+                // 无法检测，假设为硬件渲染
+                status.innerHTML = '✅ WebGL 已启用';
+                status.style.color = '#4CAF50';
+            }
+        }
+
+        // Canvas 2D 兜底渲染方案
+        let ctx2d = null;
+        function initCanvas2DFallback() {
+            ctx2d = canvas.getContext('2d');
+            if (!ctx2d) {
+                status.innerHTML = '❌ Canvas 2D 也不支持';
+                status.style.color = '#f44336';
+                return;
+            }
+            
+            status.innerHTML = '⚠️ 使用 Canvas 2D 兜底渲染';
+            status.style.color = '#FF9800';
+            
+            // 设置Canvas 2D尺寸
+            canvas.width = 800;
+            canvas.height = 600;
+            
+            // 启动Canvas 2D测试
+            setTimeout(() => {
+                startCanvas2DTest();
+            }, 500);
+        }
+        
+        // Canvas 2D测试函数
+        function startCanvas2DTest() {
+            let frameCount = 0;
+            let startTime = Date.now();
+            
+            function render2D() {
+                const currentTime = Date.now();
+                const elapsed = (currentTime - startTime) * 0.001;
+                
+                // 清除画布
+                ctx2d.fillStyle = '#1a1a1a';
+                ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+                
+                // 绘制测试图形
+                const centerX = canvas.width / 2;
+                const centerY = canvas.height / 2;
+                const time = elapsed;
+                
+                // 绘制旋转的圆形
+                for (let i = 0; i < 10; i++) {
+                    const angle = (time + i * 0.5) % (Math.PI * 2);
+                    const radius = 100 + Math.sin(time * 2 + i) * 50;
+                    const x = centerX + Math.cos(angle) * radius;
+                    const y = centerY + Math.sin(angle) * radius;
+                    
+                    ctx2d.beginPath();
+                    ctx2d.arc(x, y, 20 + Math.sin(time * 3 + i) * 10, 0, Math.PI * 2);
+                    
+                    const hue = (time * 50 + i * 36) % 360;
+                    ctx2d.fillStyle = `hsl(${hue}, 70%, 50%)`;
+                    ctx2d.fill();
+                }
+                
+                // 绘制波浪线
+                ctx2d.beginPath();
+                ctx2d.strokeStyle = '#4CAF50';
+                ctx2d.lineWidth = 3;
+                
+                for (let x = 0; x < canvas.width; x += 5) {
+                    const y = centerY + Math.sin(x * 0.02 + time * 2) * 100;
+                    if (x === 0) {
+                        ctx2d.moveTo(x, y);
+                    } else {
+                        ctx2d.lineTo(x, y);
+                    }
+                }
+                ctx2d.stroke();
+                
+                frameCount++;
+                
+                // 更新统计信息
+                if (frameCount % 30 === 0) {
+                    const fps = Math.round(frameCount / elapsed);
+                    const drawCalls = frameCount * 12; // 估算绘制调用数
+                    const pixels = frameCount * canvas.width * canvas.height;
+                    
+                    document.getElementById('fps').textContent = fps;
+                    document.getElementById('drawCalls').textContent = Math.round(drawCalls / elapsed);
+                    document.getElementById('triangles').textContent = 'N/A';
+                    document.getElementById('vertices').textContent = 'N/A';
+                    document.getElementById('pixels').textContent = Math.round(pixels / elapsed / 1000000);
+                    document.getElementById('gpuTime').textContent = (1000 / fps).toFixed(2);
+                    
+                    // 更新进度条
+                    const progress = Math.min((fps / 30) * 100, 100); // Canvas 2D期望较低FPS
+                    document.getElementById('progressBar').style.width = progress + '%';
+                }
+                
+                animationId = requestAnimationFrame(render2D);
+            }
+            
+            render2D();
+        }
+        
+        // 获取GPU信息
+        function getGPUInfo() {
+            if (!webglSupported) {
+                return {
+                    vendor: 'Canvas 2D',
+                    renderer: 'Software Rendering (Canvas 2D)',
+                    version: 'Canvas 2D API',
+                    glslVersion: 'N/A',
+                    isSoftware: true
+                };
+            }
+            
+            const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+            if (debugInfo) {
+                const vendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL);
+                const renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL);
+                const version = gl.getParameter(gl.VERSION);
+                const glslVersion = gl.getParameter(gl.SHADING_LANGUAGE_VERSION);
+                
+                return {
+                    vendor,
+                    renderer,
+                    version,
+                    glslVersion,
+                    isSoftware: isSoftwareRenderer
+                };
+            }
+            return null;
+        }
+
+        // 错误处理器
+        class ErrorHandler {
+            constructor() {
+                this.errors = [];
+                this.maxErrors = 10;
+            }
+            
+            log(error, context = '') {
+                const errorInfo = {
+                    message: error.message || error,
+                    context: context,
+                    timestamp: new Date().toISOString(),
+                    stack: error.stack
+                };
+                
+                this.errors.push(errorInfo);
+                
+                // 保持错误列表长度
+                if (this.errors.length > this.maxErrors) {
+                    this.errors.shift();
+                }
+                
+                console.error(`[GPU Test Error] ${context}:`, error);
+                
+                // 更新状态显示
+                this.updateStatusDisplay();
+            }
+            
+            updateStatusDisplay() {
+                if (this.errors.length > 0) {
+                    const latestError = this.errors[this.errors.length - 1];
+                    status.innerHTML = `⚠️ 错误: ${latestError.message.substring(0, 50)}...`;
+                    status.style.color = '#f44336';
+                }
+            }
+            
+            getErrorReport() {
+                return this.errors.map((error, index) => 
+                    `${index + 1}. [${error.timestamp}] ${error.context}: ${error.message}`
+                ).join('\n');
+            }
+        }
+        
+        const errorHandler = new ErrorHandler();
+        
+        // 安全执行函数 - 错误边界处理
+        function safeExecute(functionName, ...args) {
+            try {
+                if (typeof window[functionName] === 'function') {
+                    window[functionName](...args);
+                } else {
+                    throw new Error(`函数 ${functionName} 未定义`);
+                }
+            } catch (error) {
+                errorHandler.log(error, `Button Click: ${functionName}`);
+                status.innerHTML = `❌ 操作失败: ${functionName}`;
+                status.style.color = '#f44336';
+                
+                // 3秒后恢复原状态
+                setTimeout(() => {
+                    if (currentTest === 'idle') {
+                        status.innerHTML = '准备就绪';
+                        status.style.color = '#4CAF50';
+                    }
+                }, 3000);
+            }
+        }
+        
+        // 创建着色器（增强错误处理）
+        function createShader(gl, type, source) {
+            try {
+                const shader = gl.createShader(type);
+                if (!shader) {
+                    throw new Error('无法创建着色器对象');
+                }
+                
+                gl.shaderSource(shader, source);
+                gl.compileShader(shader);
+                
+                if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                    const compileError = gl.getShaderInfoLog(shader);
+                    gl.deleteShader(shader);
+                    throw new Error(`着色器编译失败: ${compileError}`);
+                }
+                
+                return shader;
+            } catch (error) {
+                errorHandler.log(error, 'Shader Creation');
+                return null;
+            }
+        }
+
+        // 创建程序（增强错误处理）
+        function createProgram(gl, vertexShader, fragmentShader) {
+            try {
+                if (!vertexShader || !fragmentShader) {
+                    throw new Error('着色器参数无效');
+                }
+                
+                const program = gl.createProgram();
+                if (!program) {
+                    throw new Error('无法创建程序对象');
+                }
+                
+                gl.attachShader(program, vertexShader);
+                gl.attachShader(program, fragmentShader);
+                gl.linkProgram(program);
+                
+                if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+                    const linkError = gl.getProgramInfoLog(program);
+                    gl.deleteProgram(program);
+                    throw new Error(`程序链接失败: ${linkError}`);
+                }
+                
+                return program;
+            } catch (error) {
+                errorHandler.log(error, 'Program Creation');
+                return null;
+            }
+        }
+        
+        // WebGL上下文丢失和恢复处理
+        function handleWebGLContext() {
+            if (!webglSupported || !gl) return;
+            
+            canvas.addEventListener('webglcontextlost', (event) => {
+                event.preventDefault();
+                status.innerHTML = '⚠️ WebGL 上下文丢失';
+                status.style.color = '#FF9800';
+                stopTest();
+                errorHandler.log(new Error('WebGL context lost'), 'Context Management');
+            });
+            
+            canvas.addEventListener('webglcontextrestored', () => {
+                status.innerHTML = '🔄 WebGL 上下文已恢复，重新初始化...';
+                status.style.color = '#2196F3';
+                
+                setTimeout(() => {
+                    try {
+                        initWebGL();
+                        detectSoftwareRenderer();
+                        status.innerHTML = '✅ WebGL 重新初始化成功';
+                        status.style.color = '#4CAF50';
+                    } catch (error) {
+                        errorHandler.log(error, 'Context Restoration');
+                        initCanvas2DFallback();
+                    }
+                }, 1000);
+            });
+        }
+
+        // 基础着色器
+        const basicVertexShader = `
+            attribute vec2 a_position;
+            attribute vec3 a_color;
+            varying vec3 v_color;
+            uniform float u_time;
+            
+            void main() {
+                v_color = a_color;
+                vec2 pos = a_position;
+                pos.x += sin(u_time + a_position.y * 3.0) * 0.1;
+                pos.y += cos(u_time + a_position.x * 3.0) * 0.1;
+                gl_Position = vec4(pos, 0.0, 1.0);
+            }
+        `;
+
+        const basicFragmentShader = `
+            precision mediump float;
+            varying vec3 v_color;
+            uniform float u_time;
+            
+            void main() {
+                vec3 color = v_color;
+                color.r *= sin(u_time) * 0.5 + 0.5;
+                color.g *= cos(u_time * 1.3) * 0.5 + 0.5;
+                color.b *= sin(u_time * 0.7) * 0.5 + 0.5;
+                gl_FragColor = vec4(color, 1.0);
+            }
+        `;
+
+        // 高级着色器
+        const advancedVertexShader = `
+            attribute vec2 a_position;
+            attribute vec3 a_color;
+            varying vec3 v_color;
+            varying vec2 v_position;
+            uniform float u_time;
+            
+            void main() {
+                v_color = a_color;
+                v_position = a_position;
+                vec2 pos = a_position;
+                
+                // 复杂的波浪动画
+                float wave1 = sin(u_time * 2.0 + pos.x * 5.0) * 0.1;
+                float wave2 = cos(u_time * 1.5 + pos.y * 4.0) * 0.1;
+                float wave3 = sin(u_time * 3.0 + length(pos) * 3.0) * 0.05;
+                
+                pos.x += wave1 + wave3;
+                pos.y += wave2 - wave3;
+                
+                // 旋转
+                float angle = u_time * 0.5;
+                float cosA = cos(angle);
+                float sinA = sin(angle);
+                vec2 rotated = vec2(
+                    pos.x * cosA - pos.y * sinA,
+                    pos.x * sinA + pos.y * cosA
+                );
+                
+                gl_Position = vec4(rotated, 0.0, 1.0);
+            }
+        `;
+
+        const advancedFragmentShader = `
+            precision mediump float;
+            varying vec3 v_color;
+            varying vec2 v_position;
+            uniform float u_time;
+            
+            void main() {
+                vec3 color = v_color;
+                
+                // 复杂的颜色计算
+                float r = sin(u_time + v_position.x * 10.0) * 0.5 + 0.5;
+                float g = cos(u_time * 1.3 + v_position.y * 10.0) * 0.5 + 0.5;
+                float b = sin(u_time * 0.7 + length(v_position) * 10.0) * 0.5 + 0.5;
+                
+                // 添加噪声效果
+                float noise = sin(v_position.x * 50.0 + u_time * 10.0) * 
+                             cos(v_position.y * 50.0 + u_time * 15.0);
+                noise = noise * 0.1 + 0.9;
+                
+                color *= vec3(r, g, b) * noise;
+                
+                // HDR效果
+                color = pow(color, vec3(0.8));
+                color = min(color * 1.2, 1.0);
+                
+                gl_FragColor = vec4(color, 1.0);
+            }
+        `;
+
+        // 创建几何体
+        function createGeometry(gl, complexity = 1) {
+            const vertices = [];
+            const colors = [];
+            const indices = [];
+            
+            const segments = 50 * complexity;
+            const rings = 25 * complexity;
+            
+            // 创建球体网格
+            for (let r = 0; r <= rings; r++) {
+                const theta = (r / rings) * Math.PI;
+                const sinTheta = Math.sin(theta);
+                const cosTheta = Math.cos(theta);
+                
+                for (let s = 0; s <= segments; s++) {
+                    const phi = (s / segments) * 2 * Math.PI;
+                    const sinPhi = Math.sin(phi);
+                    const cosPhi = Math.cos(phi);
+                    
+                    const x = cosPhi * sinTheta;
+                    const y = cosTheta;
+                    const z = sinPhi * sinTheta;
+                    
+                    vertices.push(x * 0.8, y * 0.8, z * 0.8);
+                    colors.push(
+                        (x + 1) * 0.5,
+                        (y + 1) * 0.5,
+                        (z + 1) * 0.5
+                    );
+                }
+            }
+            
+            // 创建索引
+            for (let r = 0; r < rings; r++) {
+                for (let s = 0; s < segments; s++) {
+                    const a = r * (segments + 1) + s;
+                    const b = a + 1;
+                    const c = (r + 1) * (segments + 1) + s;
+                    const d = c + 1;
+                    
+                    indices.push(a, b, c);
+                    indices.push(b, d, c);
+                }
+            }
+            
+            return { vertices, colors, indices };
+        }
+
+        // 初始化WebGL
+        let programs = {};
+        let buffers = {};
+        
+        function initWebGL() {
+            // 创建程序
+            programs.basic = createProgram(
+                gl,
+                createShader(gl, gl.VERTEX_SHADER, basicVertexShader),
+                createShader(gl, gl.FRAGMENT_SHADER, basicFragmentShader)
+            );
+            
+            programs.advanced = createProgram(
+                gl,
+                createShader(gl, gl.VERTEX_SHADER, advancedVertexShader),
+                createShader(gl, gl.FRAGMENT_SHADER, advancedFragmentShader)
+            );
+            
+            // 创建缓冲区
+            const geometry = createGeometry(gl, 1);
+            
+            buffers.position = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.position);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geometry.vertices), gl.STATIC_DRAW);
+            
+            buffers.color = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.color);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geometry.colors), gl.STATIC_DRAW);
+            
+            buffers.indices = gl.createBuffer();
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.indices);
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(geometry.indices), gl.STATIC_DRAW);
+            
+            buffers.indexCount = geometry.indices.length;
+            
+            // 设置WebGL状态
+            gl.enable(gl.DEPTH_TEST);
+            gl.enable(gl.CULL_FACE);
+            gl.cullFace(gl.BACK);
+        }
+
+        // 性能监控器
+        class PerformanceMonitor {
+            constructor() {
+                this.reset();
+            }
+            
+            reset() {
+                this.frameCount = 0;
+                this.drawCallCount = 0;
+                this.triangleCount = 0;
+                this.vertexCount = 0;
+                this.pixelCount = 0;
+                this.startTime = null;
+                this.lastUpdateTime = null;
+                this.fpsHistory = [];
+                this.maxHistoryLength = 60;
+            }
+            
+            start(timestamp) {
+                this.startTime = timestamp;
+                this.lastUpdateTime = timestamp;
+            }
+            
+            update(timestamp, drawCalls = 1, triangles = 0, vertices = 0, pixels = 0) {
+                this.frameCount++;
+                this.drawCallCount += drawCalls;
+                this.triangleCount += triangles;
+                this.vertexCount += vertices;
+                this.pixelCount += pixels;
+                
+                // 计算即时FPS
+                if (this.lastUpdateTime) {
+                    const deltaTime = timestamp - this.lastUpdateTime;
+                    const instantFps = 1000 / deltaTime;
+                    this.fpsHistory.push(instantFps);
+                    
+                    if (this.fpsHistory.length > this.maxHistoryLength) {
+                        this.fpsHistory.shift();
+                    }
+                }
+                this.lastUpdateTime = timestamp;
+            }
+            
+            getStats() {
+                const elapsed = this.startTime ? ((Date.now() - this.startTime) * 0.001) : 0;
+                if (elapsed <= 0) return null;
+                
+                // 计算平均FPS（使用历史记录）
+                const avgFps = this.fpsHistory.length > 0 
+                    ? Math.round(this.fpsHistory.reduce((a, b) => a + b, 0) / this.fpsHistory.length)
+                    : Math.round(this.frameCount / elapsed);
+                
+                // 计算中位数FPS（更稳定）
+                const sortedFps = [...this.fpsHistory].sort((a, b) => a - b);
+                const medianFps = sortedFps.length > 0 
+                    ? Math.round(sortedFps[Math.floor(sortedFps.length / 2)])
+                    : avgFps;
+                
+                return {
+                    fps: medianFps,
+                    drawCalls: Math.round(this.drawCallCount / elapsed),
+                    triangles: Math.round(this.triangleCount / elapsed / 1000),
+                    vertices: Math.round(this.vertexCount / elapsed / 1000),
+                    pixels: Math.round(this.pixelCount / elapsed / 1000000),
+                    frameTime: avgFps > 0 ? (1000 / avgFps).toFixed(2) : '0',
+                    elapsed: elapsed.toFixed(2),
+                    frameCount: this.frameCount
+                };
+            }
+        }
+        
+        const performanceMonitor = new PerformanceMonitor();
+        
+        // 渲染循环
+        function render(timestamp) {
+            if (!performanceMonitor.startTime) {
+                performanceMonitor.start(timestamp);
+            }
+            
+            const elapsed = (timestamp - performanceMonitor.startTime) * 0.001;
+            
+            // 清除画布
+            gl.clearColor(0.1, 0.1, 0.1, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            
+            // 选择程序
+            const program = currentTest === 'basic' ? programs.basic : programs.advanced;
+            gl.useProgram(program);
+            
+            // 设置属性
+            const positionLoc = gl.getAttribLocation(program, 'a_position');
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.position);
+            gl.enableVertexAttribArray(positionLoc);
+            gl.vertexAttribPointer(positionLoc, 3, gl.FLOAT, false, 0, 0);
+            
+            const colorLoc = gl.getAttribLocation(program, 'a_color');
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.color);
+            gl.enableVertexAttribArray(colorLoc);
+            gl.vertexAttribPointer(colorLoc, 3, gl.FLOAT, false, 0, 0);
+            
+            // 设置uniform
+            const timeLoc = gl.getUniformLocation(program, 'u_time');
+            gl.uniform1f(timeLoc, elapsed);
+            
+            // 绘制
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.indices);
+            gl.drawElements(gl.TRIANGLES, buffers.indexCount, gl.UNSIGNED_SHORT, 0);
+            
+            // 更新性能统计
+            performanceMonitor.update(
+                timestamp,
+                1, // draw calls
+                buffers.indexCount / 3, // triangles
+                buffers.indexCount, // vertices
+                canvas.width * canvas.height // pixels
+            );
+            
+            // 更新显示（降低更新频率以提高性能）
+            if (performanceMonitor.frameCount % (isSoftwareRenderer ? 60 : 30) === 0) {
+                const stats = performanceMonitor.getStats();
+                if (stats) {
+                    document.getElementById('fps').textContent = stats.fps;
+                    document.getElementById('drawCalls').textContent = stats.drawCalls;
+                    document.getElementById('triangles').textContent = stats.triangles;
+                    document.getElementById('vertices').textContent = stats.vertices;
+                    document.getElementById('pixels').textContent = stats.pixels;
+                    document.getElementById('gpuTime').textContent = stats.frameTime;
+                    
+                    // 更新进度条（软件渲染器期望较低FPS）
+                    const targetFps = isSoftwareRenderer ? 30 : 60;
+                    const progress = Math.min((stats.fps / targetFps) * 100, 100);
+                    document.getElementById('progressBar').style.width = progress + '%';
+                    
+                    // 根据性能调整状态颜色
+                    if (stats.fps < targetFps * 0.5) {
+                        status.style.color = '#f44336'; // 红色 - 性能差
+                    } else if (stats.fps < targetFps * 0.8) {
+                        status.style.color = '#FF9800'; // 橙色 - 性能一般
+                    } else {
+                        status.style.color = '#4CAF50'; // 绿色 - 性能好
+                    }
+                }
+            }
+            
+            // 软件渲染器降低帧率以减少CPU负载
+            if (isSoftwareRenderer) {
+                setTimeout(() => {
+                    animationId = requestAnimationFrame(render);
+                }, 16); // 约60fps限制
+            } else {
+                animationId = requestAnimationFrame(render);
+            }
+        }
+
+        // 软件渲染优化配置
+        const softwareRenderConfig = {
+            basic: { complexity: 0.5, targetFPS: 30, resolution: 0.5 },
+            medium: { complexity: 0.8, targetFPS: 20, resolution: 0.4 },
+            heavy: { complexity: 1.0, targetFPS: 15, resolution: 0.3 },
+            stress: { complexity: 1.2, targetFPS: 10, resolution: 0.25 }
+        };
+        
+        // 硬件渲染配置
+        const hardwareRenderConfig = {
+            basic: { complexity: 1, targetFPS: 60, resolution: 1.0 },
+            medium: { complexity: 2, targetFPS: 45, resolution: 1.0 },
+            heavy: { complexity: 3, targetFPS: 30, resolution: 1.0 },
+            stress: { complexity: 5, targetFPS: 20, resolution: 1.0 }
+        };
+        
+        // 获取当前渲染配置
+        function getRenderConfig(testType) {
+            return isSoftwareRenderer ? softwareRenderConfig[testType] : hardwareRenderConfig[testType];
+        }
+        
+        // 应用渲染优化
+        function applyRenderOptimization(config) {
+            if (isSoftwareRenderer && webglSupported) {
+                // 降低分辨率以提高性能
+                const originalWidth = canvas.width;
+                const originalHeight = canvas.height;
+                
+                canvas.width = Math.floor(800 * config.resolution);
+                canvas.height = Math.floor(600 * config.resolution);
+                gl.viewport(0, 0, canvas.width, canvas.height);
+                
+                // 设置WebGL性能优化参数
+                gl.hint(gl.GENERATE_MIPMAP_HINT, gl.FASTEST);
+                if (gl.getExtension('OES_standard_derivatives')) {
+                    gl.hint(gl.FRAGMENT_SHADER_DERIVATIVE_HINT_OES, gl.FASTEST);
+                }
+            }
+        }
+        
+        // 测试函数（优化版）
+        function startBasicTest() {
+            if (!webglSupported) {
+                startCanvas2DTest();
+                return;
+            }
+            
+            stopTest();
+            currentTest = 'basic';
+            const config = getRenderConfig('basic');
+            
+            status.innerHTML = `基础测试运行中... (目标: ${config.targetFPS} FPS)`;
+            status.style.color = '#4CAF50';
+            
+            applyRenderOptimization(config);
+            
+            // 创建几何体
+            const geometry = createGeometry(gl, config.complexity);
+            updateGeometryBuffers(geometry);
+            
+            performanceMonitor.reset();
+            render(0);
+        }
+
+        function startMediumTest() {
+            if (!webglSupported) {
+                startCanvas2DTest();
+                return;
+            }
+            
+            stopTest();
+            currentTest = 'medium';
+            const config = getRenderConfig('medium');
+            
+            status.innerHTML = `中等负载测试运行中... (目标: ${config.targetFPS} FPS)`;
+            status.style.color = '#4CAF50';
+            
+            applyRenderOptimization(config);
+            
+            const geometry = createGeometry(gl, config.complexity);
+            updateGeometryBuffers(geometry);
+            
+            performanceMonitor.reset();
+            render(0);
+        }
+
+        function startHeavyTest() {
+            if (!webglSupported) {
+                startCanvas2DTest();
+                return;
+            }
+            
+            stopTest();
+            currentTest = 'heavy';
+            const config = getRenderConfig('heavy');
+            
+            status.innerHTML = `高负载测试运行中... (目标: ${config.targetFPS} FPS)`;
+            status.style.color = '#FF9800';
+            
+            applyRenderOptimization(config);
+            
+            const geometry = createGeometry(gl, config.complexity);
+            updateGeometryBuffers(geometry);
+            
+            performanceMonitor.reset();
+            render(0);
+        }
+
+        function startStressTest() {
+            if (!webglSupported) {
+                startCanvas2DTest();
+                return;
+            }
+            
+            stopTest();
+            currentTest = 'stress';
+            const config = getRenderConfig('stress');
+            
+            status.innerHTML = `压力测试运行中... (目标: ${config.targetFPS} FPS)`;
+            status.style.color = '#f44336';
+            
+            applyRenderOptimization(config);
+            
+            const geometry = createGeometry(gl, config.complexity);
+            updateGeometryBuffers(geometry);
+            
+            performanceMonitor.reset();
+            render(0);
+        }
+        
+        // 更新几何体缓冲区
+        function updateGeometryBuffers(geometry) {
+            try {
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffers.position);
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geometry.vertices), gl.STATIC_DRAW);
+                
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffers.color);
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(geometry.colors), gl.STATIC_DRAW);
+                
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.indices);
+                gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(geometry.indices), gl.STATIC_DRAW);
+                
+                buffers.indexCount = geometry.indices.length;
+            } catch (error) {
+                errorHandler.log(error, 'Geometry Buffer Update');
+                throw error;
+            }
+        }
+
+        function stopTest() {
+            if (animationId) {
+                cancelAnimationFrame(animationId);
+                animationId = null;
+                currentTest = 'idle';
+                status.innerHTML = '测试已停止';
+                status.style.color = '#aaa';
+            }
+        }
+
+        function generateReport() {
+            const gpuInfo = getGPUInfo();
+            const timestamp = new Date().toISOString();
+            const stats = performanceMonitor.getStats();
+            
+            let reportText = `GPU 综合性能测试报告
+========================
+测试时间: ${timestamp}
+当前测试模式: ${currentTest}
+渲染器类型: ${isSoftwareRenderer ? '软件渲染' : '硬件渲染'}
+WebGL支持: ${webglSupported ? '是' : '否 (使用Canvas 2D)'}
+
+系统信息:
+---------
+供应商: ${gpuInfo ? gpuInfo.vendor : 'N/A'}
+渲染器: ${gpuInfo ? gpuInfo.renderer : 'N/A'}
+版本: ${gpuInfo ? gpuInfo.version : 'N/A'}
+GLSL版本: ${gpuInfo ? gpuInfo.glslVersion : 'N/A'}
+软件渲染: ${gpuInfo ? (gpuInfo.isSoftware ? '是' : '否') : 'N/A'}
+
+当前测试性能指标:
+---------------`;
+            
+            if (stats) {
+                reportText += `
+运行时间: ${stats.elapsed}s
+总帧数: ${stats.frameCount}
+平均FPS: ${stats.fps}
+中位数FPS: ${stats.fps}
+每秒绘制调用: ${stats.drawCalls}
+每秒三角形数量(千): ${stats.triangles}
+每秒顶点数量(千): ${stats.vertices}
+每秒像素数量(M): ${stats.pixels}
+平均帧时间(ms): ${stats.frameTime}
+`;
+            }
+            
+            // 添加渲染器性能评估
+            reportText += `
+性能评估:
+---------`;
+            
+            if (isSoftwareRenderer) {
+                reportText += `
+⚠️ 软件渲染模式性能评估:
+- 当前性能在软件渲染范围内属于正常水平
+- 建议启用硬件加速以获得更好性能
+- 软件渲染CPU占用较高，适合轻量级应用
+`;
+            } else {
+                const targetFps = 60;
+                const performanceRatio = stats ? (stats.fps / targetFps) : 0;
+                
+                if (performanceRatio >= 0.9) {
+                    reportText += `\n✅ 优秀: GPU性能表现优异 (${Math.round(performanceRatio * 100)}% 目标性能)\n`;
+                } else if (performanceRatio >= 0.7) {
+                    reportText += `\n👍 良好: GPU性能表现良好 (${Math.round(performanceRatio * 100)}% 目标性能)\n`;
+                } else if (performanceRatio >= 0.5) {
+                    reportText += `\n⚠️ 一般: GPU性能表现一般 (${Math.round(performanceRatio * 100)}% 目标性能)\n`;
+                } else {
+                    reportText += `\n❌ 较差: GPU性能需要优化 (${Math.round(performanceRatio * 100)}% 目标性能)\n`;
+                }
+            }
+            
+            // 添加错误信息
+            if (errorHandler.errors.length > 0) {
+                reportText += `
+错误记录:
+---------
+${errorHandler.getErrorReport()}
+`;
+            }
+            
+            // 添加建议
+            reportText += `
+优化建议:
+---------`;
+            
+            if (isSoftwareRenderer) {
+                reportText += `
+1. 检查浏览器GPU硬件加速设置
+2. 更新显卡驱动程序
+3. 确保系统支持硬件加速
+4. 考虑使用支持WebGL的现代浏览器
+`;
+            } else {
+                reportText += `
+1. 当前GPU性能正常，可继续使用
+2. 如需更高性能，可考虑降低测试复杂度
+3. 定期更新显卡驱动以获得最佳性能
+`;
+            }
+            
+            reportText += `
+测试完成时间: ${new Date().toLocaleString()}
+报告生成工具: GPU 综合性能测试页面 v2.0
+`;
+            
+            reportContent.textContent = reportText;
+            report.style.display = 'block';
+            
+            // 保存报告到文件
+            const blob = new Blob([reportText], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `gpu-test-report-${Date.now()}.txt`;
+            a.click();
+            URL.revokeObjectURL(url);
+            
+            status.innerHTML = '✅ 报告已生成并下载';
+            status.style.color = '#4CAF50';
+        }
+
+        // 初始化
+        function initializeApp() {
+            try {
+                // 首先检查WebGL支持
+                if (!checkWebGLSupport()) {
+                    return; // WebGL不支持，已自动切换到Canvas 2D
+                }
+                
+                // WebGL支持，继续初始化
+                initWebGL();
+                detectSoftwareRenderer();
+                handleWebGLContext();
+                
+                // 根据渲染器类型选择合适的初始测试
+                setTimeout(() => {
+                    try {
+                        if (isSoftwareRenderer) {
+                            startBasicTest(); // 软件渲染器从最基础的测试开始
+                        } else {
+                            startBasicTest(); // 硬件渲染器正常开始
+                        }
+                    } catch (error) {
+                        errorHandler.log(error, 'Test Start');
+                        status.innerHTML = '⚠️ 测试启动失败，使用Canvas 2D模式';
+                        status.style.color = '#FF9800';
+                        startCanvas2DTest();
+                    }
+                }, 500);
+            } catch (error) {
+                errorHandler.log(error, 'Application Initialization');
+                status.innerHTML = '❌ 初始化失败，尝试兜底方案...';
+                status.style.color = '#f44336';
+                
+                setTimeout(() => {
+                    try {
+                        initCanvas2DFallback();
+                    } catch (fallbackError) {
+                        errorHandler.log(fallbackError, 'Fallback Initialization');
+                        status.innerHTML = '❌ 所有渲染方案均失败';
+                        status.style.color = '#f44336';
+                    }
+                }, 1000);
+            }
+        }
+        
+        // 页面加载完成后启动应用
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initializeApp);
+        } else {
+            initializeApp();
+        }
+    </script>
+</body>
+</html>
